@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="it">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Book Match (Fallback Dati)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    /* Stili minimali per garantire che l'immagine si adatti bene */
+    .book-cover-container {
+      width: 80px;
+      height: 120px;
+      min-width: 80px;
+    }
+
+    .book-cover-container img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    @media (max-width: 640px) {
+      .book-cover-container {
+        width: 64px;
+        height: 96px;
+        min-width: 64px;
+      }
+    }
+  </style>
+
+  <script>
+    // --- FIREBASE IMPORTS (Mantenuti per la struttura) ---
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // --- GLOBAL VARIABLES (Provided by Canvas Environment) ---
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+    const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+    // --- APP STATE ---
+    let db, auth, userId = null;
+    let isAuthReady = false;
+
+    // --- TAILWIND CONFIGURATION ---
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            'primary': '#059669', // Emerald Green
+            'secondary': '#a7f3d0', // Light Emerald
+          }
+        }
+      }
+    }
+
+    // --- FIREBASE INITIALIZATION & AUTHENTICATION ---
+    async function initializeFirebase() {
+      try {
+        if (Object.keys(firebaseConfig).length === 0) {
+          console.error("Firebase config is missing.");
+          document.getElementById('status-message').textContent = "ERRORE: Configurazione Firebase mancante.";
+          return;
+        }
+
+        setLogLevel('Debug');
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+
+        onAuthStateChanged(auth, async (user) => {
+          if (user) {
+            userId = user.uid;
+            isAuthReady = true;
+            document.getElementById('status-message').innerHTML = `Connesso come: <span class="font-mono text-xs break-all">${userId}</span>`;
+            document.getElementById('LoginView').classList.add('hidden');
+            document.getElementById('AppView').classList.remove('hidden');
+          } else {
+            try {
+              if (initialAuthToken) {
+                await signInWithCustomToken(auth, initialAuthToken);
+              } else {
+                await signInAnonymously(auth);
+              }
+            } catch (loginError) {
+              console.error("Errore nel login anonimo:", loginError);
+              document.getElementById('status-message').textContent = "Disconnesso. Aggiorna la pagina per riprovare.";
+              document.getElementById('LoginView').classList.remove('hidden');
+              document.getElementById('AppView').classList.add('hidden');
+            }
+          }
+        });
+
+      } catch (error) {
+        console.error("Errore nell'inizializzazione di Firebase:", error);
+        document.getElementById('status-message').textContent = `ERRORE FATALE: ${error.message}`;
+      }
+    }
+
+    // --- UTILITY PER GENERARE COLORE UNICO (HASH STRING TO COLOR) ---
+    function stringToHslColor(str, s, l) {
+      let hash = 0;
+      for (let i = 0; i < str.length; i++) {
+        hash = str.charCodeAt(i) + ((hash << 5) - hash);
+      }
+      const h = hash % 360;
+      return 'hsl(' + h + ', ' + s + '%, ' + l + '%)';
+    }
+
+    // --- FUNZIONE PER GENERARE PLACEHOLDER SVG STILIZZATO ---
+    function generateStylishPlaceholderSVG(title, author) {
+      let initials = title.split(/\s+/).map(n => n[0]).join('').toUpperCase().substring(0, 2);
+      if (initials.length === 0) initials = title.substring(0, 1).toUpperCase();
+      if (initials.length === 1 && title.length > 1) initials += title.substring(1, 2).toLowerCase();
+
+      const bgColor = stringToHslColor(title + author, 50, 40);
+      const fgColor = stringToHslColor(title + author, 100, 90);
+
+      const svgContent = `
+                <svg width="80" height="120" xmlns="http://www.w3.org/2000/svg" style="background-color:${bgColor};border-radius:4px;">
+                    <rect width="80" height="120" fill="${bgColor}"/>
+                    <text x="40" y="55" font-family="Inter, sans-serif" font-size="28" font-weight="bold" fill="${fgColor}" text-anchor="middle" alignment-baseline="middle">${initials}</text>
+                    <text x="40" y="95" font-family="Inter, sans-serif" font-size="8" fill="${fgColor}" text-anchor="middle">di ${author.substring(0, 20)}</text>
+                </svg>
+            `;
+
+      const encodedSvg = encodeURIComponent(svgContent.trim());
+      return `data:image/svg+xml;charset=utf-8,${encodedSvg}`;
+    }
+
+    // --- DATI DI ESEMPIO FITTIZI (per aggirare i problemi di API) ---
+
+    /**
+     * Genera raccomandazioni di libri fittizie.
+     */
+    function generateFallbackRecommendations(inputTitle) {
+      // Genera placeholder URL unici per simulare copertine diverse
+      const getPlaceholder = (text) => `https://placehold.co/80x120/${stringToHslColor(text, 60, 50).replace('hsl(', '').replace(', 60%, 50%)', '').trim()}/ffffff?text=${encodeURIComponent(text.substring(0, 1))}&font=inter`;
+
+      return [
+        {
+          title: `Il Viaggio dell'Eroe Perduto (Simulato per ${inputTitle})`,
+          author: 'E. L. Tenebra',
+          plot: 'Un ex detective con un passato oscuro deve tornare nella sua città natale per risolvere la misteriosa scomparsa di un bambino. Scopre una cospirazione che va oltre ogni sua immaginazione.',
+          genre: 'Thriller/Mistero',
+          publicationYear: '2023',
+          coverUrl: getPlaceholder("HERO")
+        },
+        {
+          title: `Cronache di Aetheria: L'Ultimo Sigillo`,
+          author: 'Mira Kelton',
+          plot: 'In un mondo dove la magia è svanita, una giovane apprendista scopre di essere l\'ultima erede di un antico potere. Deve risvegliare il Sigillo prima che l\'Ombra consumi il reame.',
+          genre: 'Fantasy Epico',
+          publicationYear: '2022',
+          coverUrl: getPlaceholder("AETH")
+        },
+        {
+          title: `L'Architettura della Gioia`,
+          author: 'Dr. Leo Marini',
+          plot: 'Un saggio illuminante che esplora come il design e l\'organizzazione degli spazi influenzano direttamente il nostro benessere mentale. Offre tecniche pratiche per trasformare la casa in un rifugio di pace.',
+          genre: 'Saggistica/Self-Help',
+          publicationYear: '2024',
+          coverUrl: getPlaceholder("GIOIA")
+        }
+      ];
+    }
+
+
+    // --- MAIN APPLICATION LOGIC (Ora usa dati fittizi) ---
+
+    /** * Genera raccomandazioni di libri basate su dati fittizi a causa di errori API esterni.
+     */
+    async function recommendBook() {
+      const input = document.getElementById('bookInput');
+      const title = input.value.trim();
+      const resultsArea = document.getElementById('results-area');
+      const statusBox = document.getElementById('status-box');
+
+      if (!title) {
+        statusBox.textContent = 'Per favore, inserisci il titolo di un libro che hai amato.';
+        statusBox.classList.remove('hidden');
+        setTimeout(() => statusBox.classList.add('hidden'), 3000);
+        return;
+      }
+
+      // Avvia lo stato di caricamento simulato
+      resultsArea.innerHTML = '';
+      statusBox.textContent = 'Generazione di abbinamenti (risultati simulati)...';
+      statusBox.classList.remove('hidden', 'text-red-500');
+      document.getElementById('recommend-button').disabled = true;
+
+      try {
+        // SIMULAZIONE: Aspetta un momento per simulare un tempo di caricamento
+        await new Promise(resolve => setTimeout(resolve, 800));
+
+        // GENERA DATI FITTIZI INVECE DI CHIAMARE L'API
+        const recommendations = generateFallbackRecommendations(title);
+
+        let htmlOutput = '';
+        recommendations.forEach((book, index) => {
+          htmlOutput += `
+                        <div class="book-card bg-white dark:bg-gray-800 p-4 rounded-xl shadow-md flex items-start space-x-4 transition-transform duration-200 hover:shadow-lg hover:scale-[1.01] border border-gray-200 dark:border-gray-700">
+                            <div class="book-cover-container flex-shrink-0 rounded-lg shadow-lg overflow-hidden">
+                                <!-- La coverUrl qui punta ai placeholder generici -->
+                                <img src="${book.coverUrl}" 
+                                    alt="Copertina di ${book.title}" 
+                                    class="w-full h-full object-cover"
+                                    onerror="this.onerror=null;this.src='${generateStylishPlaceholderSVG(book.title, book.author)}';" />
+                            </div>
+                            <div class="book-content text-gray-800 dark:text-gray-200 flex-grow">
+                                <p class="font-semibold text-sm text-primary dark:text-secondary mb-1">RISULTATO SIMULATO #${index + 1}</p>
+                                <h3 class="text-xl font-extrabold text-gray-900 dark:text-gray-100 mb-0.5 leading-tight">${book.title}</h3>
+                                <p class="text-sm font-medium text-primary/70 dark:text-secondary/70 mb-2">di ${book.author}</p>
+                                
+                                <div class="flex flex-wrap gap-2 text-xs font-semibold mb-3">
+                                    <span class="bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 px-2 py-0.5 rounded-full">${book.genre}</span>
+                                    <span class="bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 px-2 py-0.5 rounded-full">Anno: ${book.publicationYear}</span>
+                                </div>
+                                
+                                <p class="text-base text-gray-700 dark:text-gray-300">${book.plot}</p>
+                            </div>
+                        </div>
+                    `;
+        });
+
+        resultsArea.innerHTML = `<div class="space-y-6">${htmlOutput}</div>`;
+
+      } catch (error) {
+        // Questo catch ora cattura solo errori di logica interna (molto improbabili)
+        console.error("Errore interno:", error);
+        resultsArea.innerHTML = `<div class="text-center text-red-500 p-10">
+                    <p>Si è verificato un errore interno durante l'elaborazione dei dati simulati.</p>
+                </div>`;
+      } finally {
+        statusBox.classList.add('hidden');
+        document.getElementById('recommend-button').disabled = false;
+      }
+    }
+
+    // --- DARK MODE & INITIAL SETUP ---
+
+    function toggleDarkMode() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      localStorage.setItem('theme', isDark ? 'dark' : 'light');
+      document.getElementById('darkModeToggle').innerHTML = isDark
+        ? `<svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a1 1 0 01.892.555A8.003 8.003 0 0110.5 20.5a8.003 8.003 0 01-8.355-10.392A8.001 8.001 0 0012 2z"/></svg>`
+        : `<svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M10.788 3.212a.75.75 0 010 1.06l-.5.5V7.5a.75.75 0 01-1.5 0V4.773l-.5-.5a.75.75 0 011.06-1.06zm7.212 7.5a.75.75 0 01-.75.75H14.5a.75.75 0 010-1.5h2.75l.5-.5a.75.75 0 011.06 1.06zM3.773 8.712l.5.5H7.5a.75.75 0 010 1.5H4.773l-.5-.5a.75.75 0 011.06-1.06zm7.493 8.525a.75.75 0 011.06 0l.5.5V19.5a.75.75 0 01-1.5 0v-2.773l-.5-.5a.75.75 0 010-1.06z" clip-rule="evenodd" /><path d="M12 5.25a6.75 6.75 0 100 13.5 6.75 6.75 0 000-13.5zm-8.25 6.75a8.25 8.25 0 1116.5 0 8.25 8.25 0 01-16.5 0z" /></svg>`
+    }
+
+    // --- EXPOSE FUNCTIONS TO WINDOW & INITIALIZE ---
+    window.recommendBook = recommendBook;
+    window.toggleDarkMode = toggleDarkMode;
+
+    window.onload = function () {
+      // Setup Dark Mode
+      const savedTheme = localStorage.getItem('theme');
+      if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+      }
+      toggleDarkMode();
+
+      // Inizializza Firebase
+      initializeFirebase();
+
+      // Listener per tasto Invio nell'input
+      document.getElementById('bookInput').addEventListener('keypress', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          recommendBook();
+        }
+      });
+    };
+
+  </script>
+</head>
+
+<body
+  class="bg-gray-100 dark:bg-gray-900 min-h-screen font-sans transition-colors duration-300 p-4 sm:p-6 md:p-10 flex flex-col items-center">
+
+  <!-- Schermata di Login (visibile brevemente) -->
+  <div id="LoginView"
+    class="absolute top-0 left-0 w-full h-full bg-gray-100 dark:bg-gray-900 flex items-center justify-center z-50 transition-opacity duration-500 opacity-100">
+    <div class="text-center">
+      <h2 class="text-3xl font-extrabold text-primary mb-4">Book Match</h2>
+      <p class="text-gray-600 dark:text-gray-300">Connessione sicura in corso...</p>
+    </div>
+  </div>
+
+  <!-- Contenuto Principale dell'Applicazione -->
+  <div id="AppView" class="hidden w-full max-w-4xl space-y-8">
+
+    <!-- HEADER -->
+    <header class="flex justify-between items-center border-b pb-4 border-gray-200 dark:border-gray-700">
+      <h1 class="text-4xl font-extrabold text-primary dark:text-secondary tracking-tight">Book Match</h1>
+      <button id="darkModeToggle" onclick="window.toggleDarkMode()"
+        class="p-2 rounded-full text-gray-500 hover:text-primary dark:text-gray-400 dark:hover:text-secondary transition">
+        <!-- Icona gestita da JS -->
+      </button>
+    </header>
+
+    <!-- INPUT SECTION -->
+    <section class="bg-white dark:bg-gray-800 p-6 rounded-2xl shadow-xl space-y-4">
+      <h2 class="text-2xl font-semibold text-gray-800 dark:text-gray-100">Trova la tua prossima lettura</h2>
+      <!-- TESTO DESCRITTIVO -->
+      <p class="text-gray-600 dark:text-gray-300">
+        **ATTENZIONE**: A causa dei persistenti errori di connessione esterni, questa funzione ora mostra **risultati di
+        esempio simulati** invece di dati reali.
+        Inserisci il titolo di un libro che hai amato per vedere come sarebbe la raccomandazione.
+      </p>
+      <div class="flex flex-col sm:flex-row space-y-3 sm:space-y-0 sm:space-x-3">
+        <input type="text" id="bookInput"
+          class="flex-grow p-4 border-2 border-primary/50 dark:border-gray-600 rounded-xl focus:ring-primary focus:border-primary dark:bg-gray-700 dark:text-white transition shadow-inner"
+          placeholder="Es: Qualsiasi titolo, i risultati saranno simulati" />
+        <button id="recommend-button" onclick="window.recommendBook()"
+          class="bg-primary hover:bg-emerald-600 text-white font-bold py-3 px-6 rounded-xl transition duration-200 transform hover:scale-[1.02] shadow-lg flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed">
+          Trova Abbinamento
+        </button>
+      </div>
+      <div id="status-box" class="text-center text-sm font-medium h-4 text-primary dark:text-secondary hidden"></div>
+    </section>
+
+    <!-- RESULTS SECTION -->
+    <section class="min-h-[300px]">
+      <div id="results-area"
+        class="bg-white dark:bg-gray-800 p-6 rounded-2xl shadow-xl text-gray-800 dark:text-gray-200">
+        <div class="text-center text-gray-500 dark:text-gray-400 p-10">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 mx-auto mb-2 text-primary/50 dark:text-secondary/50"
+            viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd"
+              d="M4 4a2 2 0 012-2h4.586A2 2 0 0112 2.586L15.414 6A2 2 0 0116 7.414V16a2 2 0 01-2 2H6a2 2 0 01-2-2V4zm2 2a1 1 0 00-1 1v7a1 1 0 001 1h8a1 1 0 001-1V7a1 1 0 00-1-1H6z"
+              clip-rule="evenodd" />
+          </svg>
+          <p class="mt-2">Premi "Trova Abbinamento" per generare risultati di esempio.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- FOOTER / STATUS -->
+    <footer class="text-center pt-4">
+      <p id="status-message" class="text-xs text-gray-500 dark:text-gray-400">Inizializzazione...</p>
+    </footer>
+
+  </div>
+
+</body>
+
+</html>
