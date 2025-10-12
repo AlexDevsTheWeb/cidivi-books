@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+
 import { model } from '../firebase';
 
 const genreTranslations: Record<string, string> = {
@@ -13,17 +14,6 @@ const genreTranslations: Record<string, string> = {
   'Romance': 'Romanzo Rosa',
   'History': 'Storico',
 };
-
-const genericGenres = ['Fiction', 'Romanzo', 'Books', 'Literary Collections'];
-
-// Funzione per mescolare un array (algoritmo di Fisher-Yates)
-function shuffleArray<T>(array: T[]): T[] {
-  for (let i = array.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [array[i], array[j]] = [array[j], array[i]];
-  }
-  return array;
-}
 
 export interface Book {
   id: string;
@@ -51,7 +41,7 @@ interface BookState {
   loadRecentSearches: () => void;
 }
 
-export const useBookStore = create<BookState>((set) => ({
+export const useBookStore = create<BookState>((set, get) => ({
   recommendations: null,
   loading: false,
   error: null,
@@ -62,10 +52,7 @@ export const useBookStore = create<BookState>((set) => ({
   recentSearches: [],
   fetchRecommendations: async (title) => {
     if (!title) return;
-    set(state => {
-      state.addRecentSearch(title);
-      return {};
-    });
+    get().addRecentSearch(title);
 
     set({ loading: true, error: null, recommendations: null, searchedBookMetadata: null });
     try {
@@ -123,65 +110,72 @@ export const useBookStore = create<BookState>((set) => ({
         }
       });
 
-      // Step 2: Scegli il genere più specifico per la ricerca
-      const specificCategories = categories.filter((cat: string) => !genericGenres.includes(cat));
-      const categoryToSearch = specificCategories.length > 0 ? specificCategories[0] : categories[0];
-
       // Step 3: Usa Gemini per ottenere suggerimenti intelligenti
       const prompt = `
         Sei un esperto libraio. Ho appena letto "${initialVolumeInfo.title}" di ${initialVolumeInfo.authors?.join(', ')}.
         I suoi generi principali sono: ${finalCategoriesForMetadata.join(', ')}.
 
-        Suggeriscimi 6 libri simili disponibili in lingua italiana.
-        Per ogni libro, forniscimi una breve motivazione (massimo 20 parole) del perché me lo consigli.
-
-        Rispondi ESCLUSIVAMENTE con un array JSON con questo formato:
-        [
-          {"title": "Titolo Libro 1", "author": "Autore 1", "reason": "Motivazione 1..."},
-          {"title": "Titolo Libro 2", "author": "Autore 2", "reason": "Motivazione 2..."}
-        ]
+        Suggeriscimi 9 libri simili disponibili in lingua italiana.
+        Per ogni libro, forniscimi una breve motivazione (massimo 20 parole) del perché me lo consigli. Rispondi ESCLUSIVAMENTE con un oggetto JSON per riga, senza virgole tra gli oggetti e senza racchiuderli in un array.
+        Esempio:
+        {"title": "Titolo Libro 1", "author": "Autore 1", "reason": "Motivazione 1..."}
+        {"title": "Titolo Libro 2", "author": "Autore 2", "reason": "Motivazione 2..."}
       `;
 
-      const result = await model.generateContent(prompt);
-      const responseText = result.response.text();
+      // Usa generateContentStream per ricevere i dati in streaming
+      const result = await model.generateContentStream(prompt);
 
-      const jsonString = responseText.replace(/```json|```/g, '').trim();
-      const aiRecommendations = JSON.parse(jsonString) as { title: string; author: string; reason: string }[];
+      let hasResults = false;
+      const enrichedPromises: Promise<void>[] = [];
 
-      // Step 4: Arricchisci i dati con Google Books API
-      const enrichedRecommendations = await Promise.all(
-        aiRecommendations.map(async (rec) => {
-          const bookResponse = await fetch(`https://www.googleapis.com/books/v1/volumes?q=intitle:"${encodeURIComponent(rec.title)}"+inauthor:"${encodeURIComponent(rec.author)}"&langRestrict=it&maxResults=1`);
-          const bookData = await bookResponse.json();
+      // Funzione per processare ogni suggerimento
+      const processRecommendation = async (rec: { title: string; author: string; reason: string }) => {
+        const enrichedBook = await enrichSingleRecommendation(rec);
+        if (enrichedBook) {
+          hasResults = true;
+          set(state => ({
+            recommendations: [...(state.recommendations || []), enrichedBook]
+          }));
+        }
+      };
 
-          if (bookData.totalItems > 0) {
-            const item = bookData.items[0];
-            const volumeInfo = item.volumeInfo;
-            const book: Book = {
-              id: item.id,
-              title: volumeInfo.title,
-              author: volumeInfo.authors?.join(', ') || rec.author,
-              coverUrl: volumeInfo.imageLinks?.thumbnail || `https://via.placeholder.com/151x220.png?text=No+Cover`,
-              genre: volumeInfo.categories?.map((c: string) => genreTranslations[c] || c).join(', ') || 'N/D',
-              plot: volumeInfo.description || 'Nessuna trama disponibile.',
-              reason: rec.reason,
-            };
-            return book;
+      let buffer = '';
+      for await (const chunk of result.stream) {
+        buffer += chunk.text();
+        let eolIndex;
+        while ((eolIndex = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.substring(0, eolIndex).trim();
+          buffer = buffer.substring(eolIndex + 1);
+          if (line.startsWith('{') && line.endsWith('}')) {
+            try {
+              const rec = JSON.parse(line);
+              enrichedPromises.push(processRecommendation(rec));
+            } catch (e) {
+              console.warn('Could not parse streaming JSON line:', line, e);
+            }
           }
-          return null;
-        })
-      );
+        }
+      }
+      // Process remaining buffer
+      if (buffer.trim().startsWith('{') && buffer.trim().endsWith('}')) {
+        try {
+          const rec = JSON.parse(buffer.trim());
+          enrichedPromises.push(processRecommendation(rec));
+        } catch (e) {
+          console.warn('Could not parse final streaming JSON line:', buffer, e);
+        }
+      }
 
-      const finalRecommendations = enrichedRecommendations.filter((b): b is Book => b !== null);
+      await Promise.all(enrichedPromises);
 
-      if (finalRecommendations.length === 0) {
+      if (!hasResults) {
         throw new Error("L'IA non è riuscita a trovare suggerimenti validi. Riprova.");
       }
 
-      set({ recommendations: finalRecommendations, loading: false });
+      set({ loading: false });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {
-      set({ error: error.message, loading: false });
+      set({ error: error.message, loading: false, recommendations: null });
     }
   },
   fetchBookById: async (id: string) => {
@@ -264,3 +258,31 @@ export const useBookStore = create<BookState>((set) => ({
     }
   },
 }));
+
+async function enrichSingleRecommendation(
+  rec: { title: string; author: string; reason: string }
+): Promise<Book | null> {
+  try {
+    const bookResponse = await fetch(`https://www.googleapis.com/books/v1/volumes?q=intitle:"${encodeURIComponent(rec.title)}"+inauthor:"${encodeURIComponent(rec.author)}"&langRestrict=it&maxResults=1`);
+    if (!bookResponse.ok) return null;
+    const bookData = await bookResponse.json();
+
+    if (bookData.totalItems > 0) {
+      const item = bookData.items[0];
+      const volumeInfo = item.volumeInfo;
+      return {
+        id: item.id,
+        title: volumeInfo.title,
+        author: volumeInfo.authors?.join(', ') || rec.author,
+        coverUrl: volumeInfo.imageLinks?.thumbnail || `https://via.placeholder.com/151x220.png?text=No+Cover`,
+        genre: volumeInfo.categories?.map((c: string) => genreTranslations[c] || c).join(', ') || 'N/D',
+        plot: volumeInfo.description || 'Nessuna trama disponibile.',
+        reason: rec.reason,
+      };
+    }
+    return null;
+  } catch (error) {
+    console.error('Error enriching recommendation:', error);
+    return null;
+  }
+}
